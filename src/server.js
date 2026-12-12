@@ -17,7 +17,7 @@ app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 app.use('/api', routes);
 
 app.get("/", (req, res) => {
-    res.send("Hello Mechanic");
+    res.send("Hello Family Organizer");
 });
 
 app.use((err, _req, res, _next) => {
