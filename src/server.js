@@ -16,6 +16,10 @@ app.use(express.json({ limit: '12mb' }));
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 app.use('/api', routes);
 
+app.get("/", (req, res) => {
+    res.send("Hello Mechanic");
+});
+
 app.use((err, _req, res, _next) => {
   console.error('Unhandled error:', err);
   res.status(500).json({ success: false, message: err.message || 'Internal server error' });
