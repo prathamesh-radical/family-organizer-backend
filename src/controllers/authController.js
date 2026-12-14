@@ -407,7 +407,7 @@ exports.requestPasswordReset = async (req, res) => {
       'SELECT id, name, email FROM users WHERE email = :email',
       { email: normalizedEmail }
     );
-    console.log("users", users);
+
     if (!users.length) {
       return res.status(404).json({ success: false, message: 'No account found with this email' });
     }

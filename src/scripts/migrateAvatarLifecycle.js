@@ -48,7 +48,8 @@ async function migrate() {
     const [users] = await connection.query(
       `SELECT id, avatar_url
        FROM users
-       WHERE avatar_url IS NOT NULL AND avatar_sha256 IS NULL`
+       WHERE avatar_url IS NOT NULL
+         AND (avatar_sha256 IS NULL OR avatar_expires_at IS NULL)`
     );
 
     for (const user of users) {

@@ -5,6 +5,11 @@ const pool = require('../config/db');
 
 const uploadDir = path.join(__dirname, '../../uploads');
 
+function normalizeUploadPath(url) {
+  const filePath = getAvatarPath(url);
+  return filePath ? path.resolve(filePath) : null;
+}
+
 function getAvatarPath(url) {
   if (!url) return null;
 
@@ -91,8 +96,47 @@ async function cleanupExpiredAvatars() {
   }
 }
 
+async function cleanupOrphanedAvatarDuplicates() {
+  const [avatars] = await pool.query(
+    `SELECT avatar_url, avatar_sha256
+     FROM users
+     WHERE avatar_url IS NOT NULL AND avatar_sha256 IS NOT NULL`
+  );
+  if (!avatars.length) return;
+
+  const [taskPhotos] = await pool.query(
+    'SELECT photo_url FROM tasks WHERE photo_url IS NOT NULL'
+  );
+  const [mediaAssets] = await pool.query(
+    'SELECT file_url FROM media_assets WHERE file_url IS NOT NULL'
+  );
+
+  const protectedPaths = new Set(
+    [...avatars, ...taskPhotos, ...mediaAssets]
+      .map((row) => normalizeUploadPath(
+        row.avatar_url || row.photo_url || row.file_url
+      ))
+      .filter(Boolean)
+  );
+  const avatarHashes = new Set(avatars.map((avatar) => avatar.avatar_sha256));
+
+  const entries = await fs.promises.readdir(uploadDir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+
+    const filePath = path.resolve(uploadDir, entry.name);
+    if (protectedPaths.has(filePath)) continue;
+
+    const hash = hashFile(filePath);
+    if (avatarHashes.has(hash)) {
+      await fs.promises.unlink(filePath);
+    }
+  }
+}
+
 module.exports = {
   cleanupExpiredAvatars,
+  cleanupOrphanedAvatarDuplicates,
   getAvatarPath,
   hashFile,
   removeUnreferencedAvatarFile,

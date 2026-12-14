@@ -4,7 +4,10 @@ const express = require('express');
 const cors = require('cors');
 const routes = require('./routes');
 const { ensureUploadDir } = require('./controllers/mediaController');
-const { cleanupExpiredAvatars } = require('./services/avatarStorage');
+const {
+  cleanupExpiredAvatars,
+  cleanupOrphanedAvatarDuplicates,
+} = require('./services/avatarStorage');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -29,12 +32,17 @@ app.listen(PORT, '0.0.0.0', () => {
   console.log(`Famly API running on ${PORT}`);
 });
 
+async function cleanupAvatars() {
+  await cleanupExpiredAvatars();
+  await cleanupOrphanedAvatarDuplicates();
+}
+
 const avatarCleanupTimer = setInterval(() => {
-  cleanupExpiredAvatars().catch((error) => {
+  cleanupAvatars().catch((error) => {
     console.error('Avatar cleanup failed:', error);
   });
 }, 60 * 1000);
 avatarCleanupTimer.unref();
-cleanupExpiredAvatars().catch((error) => {
+cleanupAvatars().catch((error) => {
   console.error('Avatar cleanup failed:', error);
 });
