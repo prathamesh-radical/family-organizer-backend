@@ -27,6 +27,7 @@ router.get('/health', (_req, res) => {
 
 router.post('/auth/register', authController.register);
 router.post('/auth/login', authController.login);
+router.post('/auth/google', authController.googleSignIn);
 router.post('/auth/email-verification/request', authController.requestEmailVerification);
 router.post('/auth/email-verification/verify', authController.verifyRegistrationEmail);
 router.post('/auth/password-reset/request', authController.requestPasswordReset);

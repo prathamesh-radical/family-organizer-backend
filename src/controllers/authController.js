@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const fs = require('fs');
+const { OAuth2Client } = require('google-auth-library');
 const pool = require('../config/db');
 const { avatarColor } = require('../utils/helpers');
 const {
@@ -15,6 +16,7 @@ const {
 } = require('../services/avatarStorage');
 
 const OTP_MAX_ATTEMPTS = 5;
+const googleClient = new OAuth2Client(process.env.GOOGLE_WEB_CLIENT_ID);
 
 function hashValue(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex');
@@ -189,6 +191,104 @@ exports.register = async (req, res) => {
   } catch (error) {
     console.error('register error:', error);
     return res.status(500).json({ success: false, message: 'Registration failed' });
+  }
+};
+
+exports.googleSignIn = async (req, res) => {
+  try {
+    const idToken = String(req.body.idToken || '').trim();
+    if (!idToken) {
+      return res.status(400).json({ success: false, message: 'Google ID token is required' });
+    }
+    if (!process.env.GOOGLE_WEB_CLIENT_ID) {
+      return res.status(500).json({ success: false, message: 'Google sign-in is not configured' });
+    }
+
+    const ticket = await googleClient.verifyIdToken({
+      idToken,
+      audience: process.env.GOOGLE_WEB_CLIENT_ID,
+    });
+    const payload = ticket.getPayload();
+    if (!payload || !payload.email || payload.email_verified !== true) {
+      return res.status(401).json({ success: false, message: 'Invalid Google account' });
+    }
+
+    const email = String(payload.email).trim().toLowerCase();
+    const name = String(payload.name || email.split('@')[0]).trim();
+    const avatarUrl = String(payload.picture || '').trim() || null;
+    const [existing] = await pool.query(
+      'SELECT id, is_placeholder FROM users WHERE email = :email',
+      { email }
+    );
+
+    let user;
+    let claimedPlaceholder = false;
+    if (existing.length && existing[0].is_placeholder) {
+      const randomPassword = crypto.randomBytes(32).toString('hex');
+      const { claimPlaceholderUser } = require('../services/memberClaim');
+      user = await claimPlaceholderUser(existing[0], { name, password: randomPassword });
+      if (avatarUrl) {
+        await pool.query(
+          'UPDATE users SET avatar_url = :avatarUrl, avatar_expires_at = NULL WHERE id = :id',
+          { avatarUrl, id: user.id }
+        );
+        user.avatar_url = avatarUrl;
+      }
+      claimedPlaceholder = true;
+    } else if (existing.length) {
+      if (avatarUrl) {
+        await pool.query(
+          'UPDATE users SET avatar_url = :avatarUrl, avatar_expires_at = NULL WHERE id = :id',
+          { avatarUrl, id: existing[0].id }
+        );
+      }
+      const [rows] = await pool.query(
+        `SELECT id, name, email, avatar_color, avatar_emoji,
+                CASE WHEN avatar_expires_at IS NULL OR avatar_expires_at > UTC_TIMESTAMP() THEN avatar_url ELSE NULL END AS avatar_url,
+                avatar_sha256 IS NOT NULL AS avatar_restore_available,
+                birth_year, active_family_id, language, theme, timezone, is_placeholder
+         FROM users WHERE id = :id`,
+        { id: existing[0].id }
+      );
+      user = rows[0];
+    } else {
+      const passwordHash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10);
+      const color = avatarColor(email);
+      const [result] = await pool.query(
+        `INSERT INTO users (name, email, password_hash, avatar_color, avatar_url, is_placeholder)
+         VALUES (:name, :email, :passwordHash, :color, :avatarUrl, 0)`,
+        { name, email, passwordHash, color, avatarUrl }
+      );
+      user = {
+        id: result.insertId,
+        name,
+        email,
+        avatar_color: color,
+        avatar_emoji: null,
+        avatar_url: avatarUrl,
+        birth_year: null,
+        active_family_id: null,
+      };
+      sendWelcomeEmail(user).catch((error) => {
+        console.error('Could not send welcome email:', error);
+      });
+    }
+
+    return res.json({
+      success: true,
+      data: {
+        user: publicUser(user),
+        token: signToken(user),
+        claimed_placeholder: claimedPlaceholder,
+      },
+    });
+  } catch (error) {
+    console.error('google sign-in error:', error);
+    const message = error && error.message ? error.message : '';
+    if (/Wrong recipient|audience|Token used too early|expired/i.test(message)) {
+      return res.status(401).json({ success: false, message: 'Google sign-in token is invalid or expired' });
+    }
+    return res.status(500).json({ success: false, message: 'Google sign-in failed' });
   }
 };
 
